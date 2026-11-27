@@ -616,6 +616,7 @@ struct igb_ref {
 	int state;
 	bool latched, valid;
 	bool dpll_held;
+	bool plocked, resync;
 	int link_pending;
 	unsigned long rearm_at;
 	u8 r14, r411, r167;

@@ -281,6 +281,8 @@ void igb_lmk_reset(struct igb_adapter *adapter)
 	adapter->pps.early = true;
 	adapter->pps.last_reset = jiffies;
 	adapter->pps.far_logged = false;
+	adapter->ref.plocked = false;
+	adapter->ref.resync = false;
 	dev_info(&adapter->pdev->dev, "DPLL reset\n");
 }
 
@@ -1159,6 +1161,27 @@ static void clk_run(struct igb_adapter *adapter)
 	}
 }
 
+/* Holdover exit needs a DPLL reset */
+static void holdover_exit(struct igb_adapter *adapter, u8 r14, u8 r411)
+{
+	struct igb_ref *r = &adapter->ref;
+
+	if (r14 & 0x10) {
+		r->resync = r->plocked;
+		return;
+	}
+	if (!(r14 & 0xc0) && (r411 & 0x0c))
+		r->plocked = true;
+	if (!r->resync || !(r411 & 0x0c) || r->dpll_held)
+		return;
+	if (lmk_wr_offset(adapter, 0) < 0) {
+		dev_warn(&adapter->pdev->dev, "DPLL: DPLL_REF_SYNC_PH_OFFSET write failed, retrying\n");
+		return;
+	}
+	dev_info(&adapter->pdev->dev, "DPLL: reference back after holdover, re-syncing\n");
+	igb_lmk_reset(adapter);
+}
+
 /* One pass per DPLL worker loop (about a second). */
 void igb_align_run(struct igb_adapter *adapter, u8 r14, u8 r411, u8 r167)
 {
@@ -1170,6 +1193,7 @@ void igb_align_run(struct igb_adapter *adapter, u8 r14, u8 r411, u8 r167)
 	if (!adapter->i2c_lmk05318b || pps_extts == gnss_extts ||
 	    pps_extts < 0 || pps_extts >= IGB_N_EXTTS || gnss_extts < 0 || gnss_extts >= IGB_N_EXTTS)
 		return;
+	holdover_exit(adapter, r14, r411);
 	clk_run(adapter);
 	pps_loop_check(adapter, r14);
 	if (phc_align)
